@@ -135,6 +135,121 @@
     return total > 0 ? total : null;
   }
 
+  var PURE_PHOTO_MARKER_RE = /^(?:(?:附圖|圖片|照片|相片|圖)\s*[0-9０-９一二兩两三四五六七八九十百]+(?:\s*[-~～至到]\s*[0-9０-９一二兩两三四五六七八九十百]+)?|第\s*[0-9０-９一二兩两三四五六七八九十百]+\s*張)$/;
+
+  function isDefaultStepTitle(title) {
+    return /^\s*步驟\s*\d+\s*$/.test(String(title || ''));
+  }
+
+  /**
+   * 擷取內文開頭的【...】小標題（排除純照片編號標記如【圖1】）
+   */
+  function extractLeadingBracketTitle(body) {
+    var src = String(body || '');
+    var m = src.match(/^\s*【([^】\r\n]{1,80})】(?:[ \t]*[:：\-–—]?[ \t]*\r?\n|[ \t]*[:：\-–—][ \t]*|[ \t]*)/);
+    if (!m) return null;
+    var candidate = m[1].trim();
+    if (!candidate || PURE_PHOTO_MARKER_RE.test(candidate)) return null;
+    return {
+      title: candidate,
+      restBody: src.slice(m[0].length).trim()
+    };
+  }
+
+  /**
+   * 清除標題中冗餘的「步驟 N」前綴與重複時間戳，僅保留純段落小標
+   */
+  function cleanStepSubtitle(rawTitle, timestamp) {
+    var t = String(rawTitle || '').trim();
+    if (!t || isDefaultStepTitle(t)) return '';
+
+    // 若整段標題被【...】包覆，先解開外層括號
+    var wrapped = t.match(/^【([^】\r\n]{1,80})】$/);
+    if (wrapped && !PURE_PHOTO_MARKER_RE.test(wrapped[1].trim())) {
+      t = wrapped[1].trim();
+    }
+
+    // 移除開頭重複的「步驟 N」與分隔符（避免出現 步驟 4 ｜ 步驟 5）
+    t = t.replace(/^步驟\s*\d+(?:\s*[:：\-–—｜|·•]\s*|\s+|$)/, '').trim();
+    if (!t || isDefaultStepTitle(t)) return '';
+
+    // 若小標開頭又重複包含相同時間戳，一併清除
+    var ts = String(timestamp || '').trim();
+    if (ts) {
+      var escapedTs = ts.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      t = t.replace(new RegExp('^' + escapedTs + '(?:\\s*[:：\\-–—｜|·•]\\s*|\\s+|$)'), '').trim();
+    }
+
+    // 再次檢查解開後的括號
+    var wrapped2 = t.match(/^【([^】\r\n]{1,80})】$/);
+    if (wrapped2 && !PURE_PHOTO_MARKER_RE.test(wrapped2[1].trim())) {
+      t = wrapped2[1].trim();
+    }
+    if (!t || isDefaultStepTitle(t)) return '';
+    return t;
+  }
+
+  /**
+   * 解析單一步驟的統一顯示資訊（編號、時間戳、小標題、內文）
+   */
+  function resolveStepDisplay(step, stepNumber) {
+    var ts = String((step && step.timestamp) || '').trim();
+    var body = String((step && step.body) || '');
+    var subtitle = cleanStepSubtitle(step && step.title, ts);
+
+    var bracket = extractLeadingBracketTitle(body);
+    if (bracket) {
+      if (!subtitle) {
+        subtitle = cleanStepSubtitle(bracket.title, ts) || bracket.title;
+        body = bracket.restBody;
+      } else if (subtitle === bracket.title) {
+        body = bracket.restBody;
+      }
+    }
+
+    var parts = ['步驟 ' + stepNumber];
+    if (ts) parts.push(ts);
+    if (subtitle) parts.push(subtitle);
+
+    return {
+      stepNumber: stepNumber,
+      timestamp: ts,
+      subtitle: subtitle,
+      body: body.trim(),
+      formattedHeader: parts.join(' ｜ ')
+    };
+  }
+
+  /**
+   * 依目前順序重算連續步驟編號，並自動擷取內文開頭【...】小標
+   */
+  function renumberSteps(steps) {
+    if (!Array.isArray(steps)) return steps;
+    steps.forEach(function (step, idx) {
+      if (!step) return;
+      var num = idx + 1;
+      var ts = String(step.timestamp || '').trim();
+      var rawTitle = String(step.title || '').trim();
+      var cleaned = cleanStepSubtitle(rawTitle, ts);
+
+      if (!cleaned) {
+        var bracket = extractLeadingBracketTitle(step.body || '');
+        if (bracket) {
+          step.title = cleanStepSubtitle(bracket.title, ts) || bracket.title;
+          step.body = bracket.restBody;
+        } else if (isDefaultStepTitle(rawTitle)) {
+          step.title = '步驟 ' + num;
+        } else {
+          step.title = '';
+        }
+      } else if (/^步驟\s*\d+/.test(rawTitle)) {
+        // 移除過期步驟編號前綴（例：原「步驟 5：拆背板」清為「拆背板」）
+        step.title = cleaned;
+      }
+    });
+    return steps;
+  }
+
   /**
    * 逐字稿切分引擎：
    * 支援時間戳（00:12、[01:25]、(01:25)、【01:25】、00:01:25、SRT 時間軸）或空行切分
@@ -230,12 +345,16 @@
     }
 
     return blocks.map(function (b, idx) {
+      var rawBody = b.lines.join('\n').trim();
+      var bracket = extractLeadingBracketTitle(rawBody);
+      var stepTitle = bracket ? (cleanStepSubtitle(bracket.title, b.timestamp) || bracket.title) : ('步驟 ' + (idx + 1));
+      var stepBody = bracket ? bracket.restBody : rawBody;
       return {
         id: generateId('step'),
-        title: '步驟 ' + (idx + 1),
+        title: stepTitle,
         timestamp: b.timestamp || '',
         timestampSec: typeof b.timestampSec === 'number' ? b.timestampSec : null,
-        body: b.lines.join('\n').trim(),
+        body: stepBody,
         attachments: []
       };
     });
@@ -492,8 +611,35 @@
   }
 
   /**
+   * 依照片張數進行步驟分頁：
+   * 0～9 張維持單頁；10 張以上每頁最多 6 張（2×3），拆成同步驟續頁
+   */
+  function paginateStepAttachments(validAttachments) {
+    var list = Array.isArray(validAttachments) ? validAttachments : [];
+    if (list.length <= 9) {
+      return [list];
+    }
+    var pages = [];
+    for (var i = 0; i < list.length; i += 6) {
+      pages.push(list.slice(i, i + 6));
+    }
+    return pages;
+  }
+
+  /**
+   * 2 張照片時依寬高比判斷排列：
+   * 兩張皆為直向（height > width）使用 2 欄×1 列（cols），否則 1 欄×2 列（rows）
+   */
+  function determineTwoPhotoLayout(photoA, photoB) {
+    var aHasDim = photoA && typeof photoA.width === 'number' && typeof photoA.height === 'number' && photoA.width > 0 && photoA.height > 0;
+    var bHasDim = photoB && typeof photoB.width === 'number' && typeof photoB.height === 'number' && photoB.width > 0 && photoB.height > 0;
+    if (!aHasDim || !bHasDim) return '';
+    return (photoA.height > photoA.width && photoB.height > photoB.width) ? 'cols' : 'rows';
+  }
+
+  /**
    * 建構獨立可離線瀏覽之單一 .html 教學檔
-   * 內建：頂部關鍵字搜尋列、點擊圖片放大檢視（Lightbox）、列印／另存 PDF 按鈕
+   * 內建：頂部關鍵字搜尋列、點擊圖片放大檢視（Lightbox）、A4 一頁一步驟列印／另存 PDF 引擎
    */
   function buildStandaloneHtml(projectState) {
     var title = (projectState.docTitle || '').trim() || '現場圖文維修 SOP 教學筆記';
@@ -509,21 +655,27 @@
     var steps = projectState.steps || [];
     var totalPlacedPhotos = 0;
     var lightboxItems = [];
+    var pageSpecs = [];
 
-    var stepsHtml = steps.map(function (step, sIdx) {
-      var stepTitle = (step.title || '').trim() || ('步驟 ' + (sIdx + 1));
-      var stepBody = step.body || '';
-      var tsHtml = step.timestamp
-        ? '<span class="step-ts">⏱ ' + escapeHtml(step.timestamp) + '</span>'
-        : '';
-
+    steps.forEach(function (step, sIdx) {
+      var stepNum = sIdx + 1;
+      var display = resolveStepDisplay(step, stepNum);
       var validAttachments = (step.attachments || []).filter(function (att) {
         return Boolean(photoMap[att.photoId]);
       });
 
-      var photosHtml = '';
-      if (validAttachments.length > 0) {
-        var figList = validAttachments.map(function (att) {
+      var chunks = paginateStepAttachments(validAttachments);
+      chunks.forEach(function (chunk, chunkIdx) {
+        var isCont = chunkIdx > 0;
+        var contSuffix = '';
+        if (isCont) {
+          contSuffix = chunks.length === 2 ? '（續）' : '（續 ' + (chunkIdx + 1) + '）';
+        }
+        var lbStepHeader = '步驟 ' + stepNum + contSuffix +
+          (display.timestamp ? ' ｜ ' + display.timestamp : '') +
+          (display.subtitle ? ' ｜ ' + display.subtitle : '');
+
+        var chunkPhotos = chunk.map(function (att) {
           var p = photoMap[att.photoId];
           var pNum = photoIndexMap[p.id];
           var lbIndex = lightboxItems.length;
@@ -536,44 +688,119 @@
             src: p.dataUrl,
             label: '圖' + pNum,
             time: timeStr,
-            stepTitle: '步驟 ' + (sIdx + 1) + '：' + stepTitle,
+            stepTitle: lbStepHeader,
             note: noteText
           });
 
-          var noteHtml = noteText
-            ? '<div class="warn-callout" data-searchable="1"><span class="warn-icon">⚠️</span><span>' + escapeHtml(noteText) + '</span></div>'
+          return {
+            photo: p,
+            pNum: pNum,
+            lbIndex: lbIndex,
+            timeStr: timeStr,
+            noteText: noteText
+          };
+        });
+
+        pageSpecs.push({
+          stepNum: stepNum,
+          display: display,
+          isCont: isCont,
+          contSuffix: contSuffix,
+          partIndex: chunkIdx + 1,
+          totalParts: chunks.length,
+          photos: chunkPhotos
+        });
+      });
+    });
+
+    var printDocBannerHtml =
+      '<div class="print-doc-banner">' +
+        '<div class="print-doc-title">' + escapeHtml(title) + '</div>' +
+        '<div class="print-doc-meta">共 ' + steps.length + ' 步驟' +
+          (totalPlacedPhotos > 0 ? ' ｜ ' + totalPlacedPhotos + ' 張照片' : '') +
+        '</div>' +
+      '</div>';
+
+    var stepsHtml = pageSpecs.map(function (spec, pageIdx) {
+      var isFirstPage = pageIdx === 0;
+      var isLastPage = pageIdx === pageSpecs.length - 1;
+      var d = spec.display;
+
+      var headingParts = [
+        '<span class="step-badge">步驟 ' + spec.stepNum + escapeHtml(spec.contSuffix) + '</span>'
+      ];
+      if (d.timestamp) {
+        headingParts.push('<span class="step-sep" aria-hidden="true">｜</span>');
+        headingParts.push('<span class="step-ts">' + escapeHtml(d.timestamp) + '</span>');
+      }
+      if (d.subtitle) {
+        headingParts.push('<span class="step-sep" aria-hidden="true">｜</span>');
+        headingParts.push('<span class="step-title">' + escapeHtml(d.subtitle) + '</span>');
+      }
+
+      var bodyHtml = '';
+      if (!spec.isCont) {
+        if (d.body) {
+          var isCompactBody = spec.photos.length > 4 || d.body.length > 180;
+          bodyHtml =
+            '<div class="step-body' + (isCompactBody ? ' body-compact' : '') + '" data-searchable="1">' +
+              escapeHtml(d.body).replace(/\n/g, '<br>') +
+            '</div>';
+        } else if (!d.subtitle && spec.photos.length === 0) {
+          bodyHtml = '<div class="step-body empty-body">（無文字說明）</div>';
+        }
+      }
+
+      var photosHtml = '';
+      if (spec.photos.length > 0) {
+        var figList = spec.photos.map(function (item) {
+          var noteHtml = item.noteText
+            ? '<div class="warn-callout" data-searchable="1"><span class="warn-icon">⚠️</span><span>' + escapeHtml(item.noteText) + '</span></div>'
             : '';
 
           return (
             '<figure class="photo-card">' +
               '<div class="photo-head">' +
-                '<span class="photo-badge">圖' + pNum + '</span>' +
-                '<span class="photo-time">' + escapeHtml(timeStr) + '</span>' +
+                '<span class="photo-badge">圖' + item.pNum + '</span>' +
+                '<span class="photo-time">' + escapeHtml(item.timeStr) + '</span>' +
                 '<span class="photo-zoom-hint">點擊放大</span>' +
               '</div>' +
-              '<button type="button" class="photo-btn" data-lb-idx="' + lbIndex + '" aria-label="放大檢視圖' + pNum + '">' +
-                '<img src="' + escapeHtml(p.dataUrl) + '" alt="圖' + pNum + ' ' + escapeHtml(stepTitle) + '" loading="lazy">' +
-              '</button>' +
+              '<div class="photo-btn" role="button" tabindex="0" data-lb-idx="' + item.lbIndex + '" aria-label="放大檢視圖' + item.pNum + '">' +
+                '<img src="' + escapeHtml(item.photo.dataUrl) + '" alt="圖' + item.pNum + ' ' + escapeHtml(d.subtitle || ('步驟 ' + spec.stepNum)) + '" decoding="async">' +
+              '</div>' +
               noteHtml +
             '</figure>'
           );
         }).join('');
 
-        photosHtml = '<div class="photo-grid' + (validAttachments.length === 1 ? ' single' : '') + '">' + figList + '</div>';
+        var twoLayoutAttr = '';
+        if (spec.photos.length === 2) {
+          var twoLayout = determineTwoPhotoLayout(spec.photos[0].photo, spec.photos[1].photo);
+          if (twoLayout) {
+            twoLayoutAttr = ' data-two-layout="' + twoLayout + '"';
+          }
+        }
+
+        photosHtml =
+          '<div class="photo-grid' + (spec.photos.length === 1 ? ' single' : '') + '" data-photo-count="' + spec.photos.length + '"' + twoLayoutAttr + '>' +
+            figList +
+          '</div>';
       }
 
-      var bodyHtml = stepBody
-        ? '<div class="step-body" data-searchable="1">' + escapeHtml(stepBody).replace(/\n/g, '<br>') + '</div>'
-        : '<div class="step-body empty-body">（無文字說明）</div>';
+      var cardClasses = 'step-card' +
+        (isFirstPage ? ' step-card-first' : '') +
+        (spec.isCont ? ' step-card-cont' : '') +
+        (isLastPage ? ' is-last-card' : '');
 
       return (
-        '<article class="step-card" data-step-index="' + (sIdx + 1) + '">' +
-          '<header class="step-head">' +
-            '<span class="step-badge">步驟 ' + (sIdx + 1) + '</span>' +
-            tsHtml +
-            '<h2 class="step-title" data-searchable="1">' + escapeHtml(stepTitle) + '</h2>' +
-          '</header>' +
-          bodyHtml +
+        '<article class="' + cardClasses + '" data-step-index="' + spec.stepNum + '" data-step-part="' + spec.partIndex + '" data-step-parts="' + spec.totalParts + '">' +
+          (isFirstPage ? printDocBannerHtml : '') +
+          '<div class="step-text-wrap">' +
+            '<header class="step-head">' +
+              '<h2 class="step-heading" data-searchable="1">' + headingParts.join('') + '</h2>' +
+            '</header>' +
+            bodyHtml +
+          '</div>' +
           photosHtml +
         '</article>'
       );
@@ -602,8 +829,12 @@
       '.doc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;}',
       '.doc-title{margin:0;font-size:20px;font-weight:800;line-height:1.3;}',
       '.doc-meta{font-size:12.5px;color:#cbd5e1;margin-top:3px;}',
-      '.btn-print{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap;min-height:42px;}',
+      '.print-controls{display:flex;flex-direction:column;align-items:flex-end;gap:4px;}',
+      '@media(max-width:560px){.print-controls{align-items:flex-start;}}',
+      '.btn-print{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap;min-height:44px;}',
       '.btn-print:hover{background:#1d4ed8;}',
+      '.btn-print:disabled{opacity:.65;cursor:wait;}',
+      '.print-tip{font-size:12px;color:#fde68a;font-weight:600;line-height:1.3;}',
       '.search-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
       '.search-box{flex:1;min-width:200px;display:flex;align-items:center;background:#fff;border-radius:10px;padding:0 10px;border:2px solid transparent;}',
       '.search-box:focus-within{border-color:#60a5fa;}',
@@ -612,12 +843,16 @@
       '.search-clear.show{display:inline-flex;align-items:center;justify-content:center;}',
       '.search-count{font-size:13px;font-weight:700;color:#e2e8f0;white-space:nowrap;}',
       '.main{max-width:900px;margin:0 auto;padding:16px 12px 48px;display:flex;flex-direction:column;gap:16px;}',
+      '.print-doc-banner{display:none;}',
       '.step-card{background:var(--card);border:1.5px solid var(--border);border-radius:14px;padding:16px;box-shadow:0 1px 4px rgba(15,23,42,.06);}',
       '.step-card.is-hidden{display:none;}',
-      '.step-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e2e8f0;}',
+      '.step-text-wrap{display:flex;flex-direction:column;}',
+      '.step-head{margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e2e8f0;}',
+      '.step-heading{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:18px;font-weight:800;color:var(--ink);line-height:1.35;}',
       '.step-badge{background:#0f172a;color:#fff;font-size:13px;font-weight:800;padding:3px 10px;border-radius:999px;}',
+      '.step-sep{color:#94a3b8;font-weight:600;}',
       '.step-ts{background:#e2e8f0;color:#334155;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;font-weight:700;padding:3px 8px;border-radius:6px;}',
-      '.step-title{margin:0;font-size:18px;font-weight:800;color:var(--ink);}',
+      '.step-title{font-size:18px;font-weight:800;color:var(--ink);}',
       '.step-body{font-size:16px;color:#1e293b;word-break:break-word;}',
       '.empty-body{color:#94a3b8;font-style:italic;}',
       '.photo-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px;}',
@@ -628,6 +863,7 @@
       '.photo-time{font-family:ui-monospace,Consolas,monospace;}',
       '.photo-zoom-hint{margin-left:auto;font-size:11.5px;color:#1d4ed8;}',
       '.photo-btn{display:block;width:100%;padding:0;border:none;background:#0f172a;cursor:zoom-in;}',
+      '.photo-btn:focus-visible{outline:3px solid #3b82f6;outline-offset:-3px;}',
       '.photo-btn img{display:block;width:100%;height:auto;max-height:460px;object-fit:contain;margin:0 auto;}',
       '.warn-callout{display:flex;align-items:flex-start;gap:6px;padding:10px 12px;background:var(--danger-bg);color:var(--danger);border-top:1.5px solid var(--danger-bd);font-size:15px;font-weight:800;line-height:1.45;}',
       '.warn-icon{flex-shrink:0;}',
@@ -646,7 +882,41 @@
       '.lb-nav button:disabled{opacity:.35;cursor:not-allowed;}',
       '.lb-warn{margin:0 14px 8px;padding:10px 14px;border-radius:10px;background:#7f1d1d;color:#fef2f2;font-weight:800;text-align:center;border:1px solid #f87171;}',
       '.footer-note{text-align:center;font-size:12px;color:#64748b;padding:10px 0 20px;}',
-      '@media print{body{background:#fff;font-size:12pt;}.toolbar{position:static;background:#fff;color:#000;box-shadow:none;border-bottom:2px solid #000;padding:0 0 10px;}.doc-meta{color:#333;}.search-row,.btn-print,.photo-zoom-hint,.lb,.no-match{display:none!important;}.main{padding:12px 0;max-width:none;}.step-card{border:1px solid #999;box-shadow:none;break-inside:avoid-page;margin-bottom:12px;}.step-badge{background:#000;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;}.photo-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.photo-btn img{max-height:280px;}.warn-callout{border:1.5px solid #b91c1c;-webkit-print-color-adjust:exact;print-color-adjust:exact;}}',
+      '@page{size:A4 portrait;margin:8mm;}',
+      '@media print{' +
+        'html,body{margin:0!important;padding:0!important;background:#ffffff!important;color:#111111!important;width:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
+        '.toolbar,.search-row,.btn-print,.print-controls,.print-tip,.photo-zoom-hint,.lb,.no-match,.footer-note{display:none!important;}' +
+        '.main{display:block!important;max-width:none!important;width:100%!important;margin:0!important;padding:0!important;gap:0!important;}' +
+        '.step-card{height:277mm!important;max-height:277mm!important;width:100%!important;box-sizing:border-box!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;margin:0!important;padding:4mm!important;background:#ffffff!important;border:0.35mm solid #cbd5e1!important;border-radius:2mm!important;box-shadow:none!important;break-inside:avoid!important;page-break-inside:avoid!important;break-after:page!important;page-break-after:always!important;}' +
+        '.step-card.is-hidden{display:none!important;}' +
+        '.step-card.is-last-card,.step-card.is-last-print-page,.step-card:last-of-type{break-after:auto!important;page-break-after:auto!important;}' +
+        '.print-doc-banner{display:flex!important;flex:0 0 auto!important;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:1mm 4mm;padding-bottom:2.2mm;margin-bottom:2.5mm;border-bottom:0.7mm solid #0f172a;}' +
+        '.print-doc-title{font-size:20pt!important;font-weight:800!important;line-height:1.2!important;color:#000000!important;margin:0!important;}' +
+        '.print-doc-meta{font-size:11.5pt!important;font-weight:700!important;color:#334155!important;white-space:nowrap;}' +
+        '.step-text-wrap{flex:0 0 auto!important;display:flex;flex-direction:column;}' +
+        '.step-head{margin:0 0 2mm 0!important;padding:0 0 1.8mm 0!important;border-bottom:0.4mm solid #94a3b8!important;}' +
+        '.step-heading{margin:0!important;font-size:17pt!important;font-weight:800!important;line-height:1.28!important;color:#000000!important;gap:1.5mm!important;}' +
+        '.step-badge{background:#0f172a!important;color:#ffffff!important;font-size:16pt!important;font-weight:800!important;padding:0.6mm 2.6mm!important;border-radius:1.5mm!important;line-height:1.2!important;}' +
+        '.step-sep{color:#64748b!important;font-size:15pt!important;font-weight:700!important;}' +
+        '.step-ts{background:#e2e8f0!important;color:#0f172a!important;font-size:15pt!important;font-weight:800!important;padding:0.4mm 2mm!important;border-radius:1.2mm!important;line-height:1.2!important;}' +
+        '.step-title{font-size:17pt!important;font-weight:800!important;color:#000000!important;}' +
+        '.step-body{font-size:15pt!important;line-height:1.5!important;color:#111111!important;margin:0!important;}' +
+        '.step-body.body-compact{font-size:13.5pt!important;line-height:1.45!important;}' +
+        '.photo-grid{flex:1 1 auto!important;min-height:0!important;display:grid!important;gap:3mm!important;margin-top:3mm!important;max-width:none!important;}' +
+        '.photo-grid[data-photo-count="1"]{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important;}' +
+        '.photo-grid[data-photo-count="2"]{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:repeat(2,minmax(0,1fr))!important;}' +
+        '.photo-grid[data-photo-count="2"][data-two-layout="cols"]{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:minmax(0,1fr)!important;}' +
+        '.photo-grid[data-photo-count="3"],.photo-grid[data-photo-count="4"]{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:repeat(2,minmax(0,1fr))!important;}' +
+        '.photo-grid[data-photo-count="5"],.photo-grid[data-photo-count="6"]{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:repeat(3,minmax(0,1fr))!important;}' +
+        '.photo-grid[data-photo-count="7"],.photo-grid[data-photo-count="8"],.photo-grid[data-photo-count="9"]{grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-template-rows:repeat(3,minmax(0,1fr))!important;}' +
+        '.photo-card{min-height:0!important;min-width:0!important;height:100%!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;margin:0!important;border:0.35mm solid #94a3b8!important;border-radius:1.5mm!important;background:#ffffff!important;break-inside:avoid!important;}' +
+        '.photo-head{flex:0 0 auto!important;display:flex!important;align-items:center!important;gap:1.8mm!important;padding:0.8mm 2mm!important;background:#f1f5f9!important;border-bottom:0.25mm solid #cbd5e1!important;font-size:10pt!important;font-weight:700!important;line-height:1.2!important;color:#111111!important;}' +
+        '.photo-badge{background:#0f172a!important;color:#ffffff!important;font-size:10pt!important;padding:0.2mm 1.6mm!important;border-radius:1mm!important;}' +
+        '.photo-time{font-size:9.5pt!important;color:#334155!important;}' +
+        '.photo-btn{flex:1 1 0!important;min-height:0!important;min-width:0!important;width:100%!important;display:flex!important;align-items:center!important;justify-content:center!important;background:#ffffff!important;overflow:hidden!important;padding:0.8mm!important;}' +
+        '.photo-btn img{flex:1 1 auto!important;min-height:0!important;min-width:0!important;width:100%!important;height:100%!important;max-height:none!important;object-fit:contain!important;display:block!important;}' +
+        '.warn-callout{flex:0 0 auto!important;display:flex!important;align-items:flex-start!important;gap:1.2mm!important;padding:1.2mm 2mm!important;background:#fef2f2!important;color:#b91c1c!important;border-top:0.45mm solid #dc2626!important;font-size:12pt!important;font-weight:800!important;line-height:1.3!important;}' +
+      '}',
       '</style>',
       '</head>',
       '<body>',
@@ -657,7 +927,10 @@
       '        <h1 class="doc-title">' + escapeHtml(title) + '</h1>',
       '        <div class="doc-meta">共 ' + steps.length + ' 個步驟・' + totalPlacedPhotos + ' 張現場照片・離線打包時間：' + escapeHtml(exportedAt) + '</div>',
       '      </div>',
-      '      <button type="button" class="btn-print" id="btnPrint">🖨️ 列印／另存 PDF</button>',
+      '      <div class="print-controls">',
+      '        <button type="button" class="btn-print" id="btnPrint">🖨️ 列印 / 另存 PDF</button>',
+      '        <div class="print-tip">存 PDF 請選 A4 直向、取消勾選頁首頁尾</div>',
+      '      </div>',
       '    </div>',
       '    <div class="search-row">',
       '      <div class="search-box">',
@@ -690,14 +963,53 @@
       '(function(){',
       '  var ITEMS = ' + safeLightboxJson + ';',
       '  var cards = Array.prototype.slice.call(document.querySelectorAll(".step-card"));',
+      '  var stepGroups = Object.create(null);',
+      '  var stepOrder = [];',
       '  var originals = new WeakMap();',
       '  cards.forEach(function(card){',
+      '    var key = card.getAttribute("data-step-index") || "";',
+      '    if(!stepGroups[key]){ stepGroups[key] = []; stepOrder.push(key); }',
+      '    stepGroups[key].push(card);',
       '    card.querySelectorAll("[data-searchable]").forEach(function(el){ originals.set(el, el.innerHTML); });',
       '  });',
       '  var searchInput = document.getElementById("searchInput");',
       '  var searchClear = document.getElementById("searchClear");',
       '  var searchCount = document.getElementById("searchCount");',
       '  var noMatch = document.getElementById("noMatch");',
+      '  var btnPrint = document.getElementById("btnPrint");',
+      '  function updateLastPrintPageClass(){',
+      '    var lastVis = null;',
+      '    cards.forEach(function(c){',
+      '      c.classList.remove("is-last-print-page");',
+      '      if(!c.classList.contains("is-hidden")) lastVis = c;',
+      '    });',
+      '    if(lastVis) lastVis.classList.add("is-last-print-page");',
+      '  }',
+      '  function updateTwoPhotoLayouts(){',
+      '    document.querySelectorAll(\'.photo-grid[data-photo-count="2"]\').forEach(function(grid){',
+      '      var imgs = grid.querySelectorAll("img");',
+      '      if(imgs.length !== 2) return;',
+      '      var w0 = imgs[0].naturalWidth, h0 = imgs[0].naturalHeight;',
+      '      var w1 = imgs[1].naturalWidth, h1 = imgs[1].naturalHeight;',
+      '      if(w0 > 0 && h0 > 0 && w1 > 0 && h1 > 0){',
+      '        grid.setAttribute("data-two-layout", (h0 > w0 && h1 > w1) ? "cols" : "rows");',
+      '      }',
+      '    });',
+      '  }',
+      '  function ensureAllImagesLoaded(){',
+      '    var imgs = Array.prototype.slice.call(document.querySelectorAll("#stepsWrap img"));',
+      '    var tasks = imgs.map(function(img){',
+      '      img.loading = "eager";',
+      '      var waitLoad = img.complete ? Promise.resolve() : new Promise(function(resolve){',
+      '        img.addEventListener("load", resolve, { once: true });',
+      '        img.addEventListener("error", resolve, { once: true });',
+      '      });',
+      '      return waitLoad.then(function(){',
+      '        if(typeof img.decode === "function"){ return img.decode().catch(function(){}); }',
+      '      });',
+      '    });',
+      '    return Promise.all(tasks);',
+      '  }',
       '  function escapeRegExp(s){ return s.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&"); }',
       '  function highlightHtml(rawHtml, terms){',
       '    if(!terms.length) return rawHtml;',
@@ -711,24 +1023,46 @@
       '    var q = (searchInput.value || "").trim();',
       '    searchClear.classList.toggle("show", q.length > 0);',
       '    var terms = q ? q.split(/\\s+/).filter(Boolean) : [];',
-      '    var shown = 0;',
-      '    cards.forEach(function(card){',
-      '      var searchableEls = card.querySelectorAll("[data-searchable]");',
-      '      var text = card.textContent.toLowerCase();',
-      '      var ok = terms.every(function(t){ return text.indexOf(t.toLowerCase()) !== -1; });',
-      '      card.classList.toggle("is-hidden", !ok);',
-      '      if(ok) shown++;',
-      '      searchableEls.forEach(function(el){',
-      '        var orig = originals.get(el);',
-      '        if(orig !== undefined) el.innerHTML = ok ? highlightHtml(orig, terms) : orig;',
+      '    var shownSteps = 0;',
+      '    stepOrder.forEach(function(key){',
+      '      var group = stepGroups[key];',
+      '      var combinedText = group.map(function(c){ return c.textContent; }).join(" ").toLowerCase();',
+      '      var ok = terms.every(function(t){ return combinedText.indexOf(t.toLowerCase()) !== -1; });',
+      '      if(ok) shownSteps++;',
+      '      group.forEach(function(card){',
+      '        card.classList.toggle("is-hidden", !ok);',
+      '        card.querySelectorAll("[data-searchable]").forEach(function(el){',
+      '          var orig = originals.get(el);',
+      '          if(orig !== undefined) el.innerHTML = ok ? highlightHtml(orig, terms) : orig;',
+      '        });',
       '      });',
       '    });',
-      '    searchCount.textContent = q ? ("符合 " + shown + " / " + cards.length + " 步驟") : ("全部 " + cards.length + " 步驟");',
-      '    noMatch.classList.toggle("show", cards.length > 0 && shown === 0);',
+      '    searchCount.textContent = q ? ("符合 " + shownSteps + " / " + stepOrder.length + " 步驟") : ("全部 " + stepOrder.length + " 步驟");',
+      '    noMatch.classList.toggle("show", stepOrder.length > 0 && shownSteps === 0);',
+      '    updateLastPrintPageClass();',
       '  }',
       '  searchInput.addEventListener("input", applySearch);',
       '  searchClear.addEventListener("click", function(){ searchInput.value = ""; applySearch(); searchInput.focus(); });',
-      '  document.getElementById("btnPrint").addEventListener("click", function(){ window.print(); });',
+      '  window.addEventListener("beforeprint", function(){',
+      '    document.querySelectorAll("#stepsWrap img").forEach(function(img){ img.loading = "eager"; });',
+      '    updateTwoPhotoLayouts();',
+      '    updateLastPrintPageClass();',
+      '  });',
+      '  btnPrint.addEventListener("click", function(){',
+      '    if(btnPrint.disabled) return;',
+      '    var origText = btnPrint.textContent;',
+      '    btnPrint.disabled = true;',
+      '    btnPrint.textContent = "⏳ 載入圖片中...";',
+      '    ensureAllImagesLoaded().then(function(){',
+      '      updateTwoPhotoLayouts();',
+      '      updateLastPrintPageClass();',
+      '      btnPrint.disabled = false;',
+      '      btnPrint.textContent = origText;',
+      '      requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.print(); }); });',
+      '    });',
+      '  });',
+      '  ensureAllImagesLoaded().then(updateTwoPhotoLayouts);',
+      '  updateLastPrintPageClass();',
       '  var lb = document.getElementById("lightbox");',
       '  var lbImg = document.getElementById("lbImg");',
       '  var lbInfo = document.getElementById("lbInfo");',
@@ -752,6 +1086,11 @@
       '  document.getElementById("stepsWrap").addEventListener("click", function(e){',
       '    var btn = e.target.closest("[data-lb-idx]");',
       '    if(btn) showLb(parseInt(btn.getAttribute("data-lb-idx"), 10));',
+      '  });',
+      '  document.getElementById("stepsWrap").addEventListener("keydown", function(e){',
+      '    if(e.key !== "Enter" && e.key !== " ") return;',
+      '    var btn = e.target.closest("[data-lb-idx]");',
+      '    if(btn){ e.preventDefault(); showLb(parseInt(btn.getAttribute("data-lb-idx"), 10)); }',
       '  });',
       '  document.getElementById("lbClose").addEventListener("click", closeLb);',
       '  document.getElementById("lbStage").addEventListener("click", function(e){ if(e.target === this) closeLb(); });',
@@ -780,6 +1119,13 @@
     formatSecToTimestamp: formatSecToTimestamp,
     parseClockTime: parseClockTime,
     parseChineseOrArabicNumber: parseChineseOrArabicNumber,
+    isDefaultStepTitle: isDefaultStepTitle,
+    extractLeadingBracketTitle: extractLeadingBracketTitle,
+    cleanStepSubtitle: cleanStepSubtitle,
+    resolveStepDisplay: resolveStepDisplay,
+    renumberSteps: renumberSteps,
+    paginateStepAttachments: paginateStepAttachments,
+    determineTwoPhotoLayout: determineTwoPhotoLayout,
     parseTranscriptToSteps: parseTranscriptToSteps,
     extractPhotoNumbersFromText: extractPhotoNumbersFromText,
     computeTimelineMatches: computeTimelineMatches,
@@ -966,7 +1312,7 @@
       'poolSummaryBar', 'poolStatTotal', 'poolStatUsed', 'poolStatUnused',
       'btnToggleInlinePool', 'btnOpenPoolFromInput', 'inlinePoolWrap', 'inlinePoolFilters', 'inlinePoolGrid',
       'matchBanner',
-      'stepsCountPill', 'estSizePill', 'btnUndo', 'btnOpenPoolTop', 'poolBadgeUnused',
+      'stepsCountPill', 'estSizePill', 'btnUndo', 'btnPreviewHtml', 'btnOpenPoolTop', 'poolBadgeUnused',
       'btnAddStepTop', 'emptyStepsState', 'btnAddStepEmpty', 'stepsList', 'stepsBottomAdd', 'btnAddStepBottom',
       'btnAutoMatch', 'btnExportHtml',
       'poolDrawer', 'poolDrawerTitle', 'poolDrawerSubtitle', 'btnClosePoolDrawer',
@@ -1448,6 +1794,7 @@
       attachments: []
     };
     state.steps.splice(insertAt, 0, newStep);
+    renumberSteps(state.steps);
     renderStepsList();
     updateSummaryBadges();
     renderInlinePool();
@@ -1467,6 +1814,7 @@
     pushUndo();
     var item = state.steps.splice(idx, 1)[0];
     state.steps.splice(target, 0, item);
+    renumberSteps(state.steps);
     renderStepsList();
     renderInlinePool();
     scheduleDraftSave();
@@ -1486,6 +1834,7 @@
     }
     pushUndo();
     state.steps.splice(idx, 1);
+    renumberSteps(state.steps);
     renderStepsList();
     updateSummaryBadges();
     renderInlinePool();
@@ -1500,6 +1849,12 @@
     var prev = state.steps[idx - 1];
     var curr = state.steps[idx];
 
+    var prevSubtitle = cleanStepSubtitle(prev.title, prev.timestamp);
+    var currSubtitle = cleanStepSubtitle(curr.title, curr.timestamp);
+    if (!prevSubtitle && currSubtitle) {
+      prev.title = currSubtitle;
+    }
+
     var prevBody = (prev.body || '').trim();
     var currBody = (curr.body || '').trim();
     if (prevBody && currBody) {
@@ -1513,6 +1868,7 @@
     });
 
     state.steps.splice(idx, 1);
+    renumberSteps(state.steps);
     renderStepsList();
     updateSummaryBadges();
     renderInlinePool();
@@ -1533,15 +1889,17 @@
 
     pushUndo();
     step.body = partA;
+    var bracketB = extractLeadingBracketTitle(partB);
     var newStep = {
       id: generateId('step'),
-      title: '步驟 ' + (idx + 2),
+      title: bracketB ? bracketB.title : ('步驟 ' + (idx + 2)),
       timestamp: '',
       timestampSec: null,
-      body: partB,
+      body: bracketB ? bracketB.restBody : partB,
       attachments: []
     };
     state.steps.splice(idx + 1, 0, newStep);
+    renumberSteps(state.steps);
     delete cursorMap[stepId];
     renderStepsList();
     updateSummaryBadges();
@@ -1860,13 +2218,10 @@
 
     pushUndo();
     if (appendMode) {
-      var baseLen = state.steps.length;
-      parsed.forEach(function (s, idx) {
-        s.title = '步驟 ' + (baseLen + idx + 1);
-      });
       state.steps = state.steps.concat(parsed);
+      renumberSteps(state.steps);
     } else {
-      state.steps = parsed;
+      state.steps = renumberSteps(parsed);
     }
 
     renderStepsList();
@@ -1911,7 +2266,7 @@
 
     pushUndo();
     var result = runThreeTierAutoMatch(state.steps, state.photos, state.recStartTime, state.photoNotesCache);
-    state.steps = result.steps;
+    state.steps = renumberSteps(result.steps);
 
     els.matchBanner.textContent = result.message;
     els.matchBanner.classList.toggle('is-warn', result.ruleUsed === 3 || result.unmatchedCount > 0);
@@ -1922,6 +2277,25 @@
     renderInlinePool();
     scheduleDraftSave();
     els.matchBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function handlePreviewStandaloneHtml() {
+    if (state.steps.length === 0) {
+      showToast('目前尚無步驟卡片，請先建立內容再預覽');
+      return;
+    }
+    var html = buildStandaloneHtml(state);
+    var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var win = window.open(url, '_blank');
+    if (!win) {
+      URL.revokeObjectURL(url);
+      showToast('瀏覽器阻擋了彈出視窗，請改按下方「匯出離線教學檔」');
+      return;
+    }
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 60000);
   }
 
   function handleExportStandaloneHtml() {
@@ -1979,6 +2353,7 @@
           }),
           photoNotesCache: parsed.photoNotesCache && typeof parsed.photoNotesCache === 'object' ? parsed.photoNotesCache : {}
         };
+        renumberSteps(state.steps);
         els.matchBanner.hidden = true;
         renderAll();
         scheduleDraftSave();
@@ -2223,8 +2598,11 @@
       }
     });
 
-    // 主按鈕：自動配對 & 匯出離線 HTML
+    // 主按鈕：自動配對、快速預覽 & 匯出離線 HTML
     els.btnAutoMatch.addEventListener('click', handleAutoMatch);
+    if (els.btnPreviewHtml) {
+      els.btnPreviewHtml.addEventListener('click', handlePreviewStandaloneHtml);
+    }
     els.btnExportHtml.addEventListener('click', handleExportStandaloneHtml);
 
     // 專案備份 JSON 匯出／匯入 & 清空
@@ -2247,6 +2625,7 @@
       if (saved && typeof saved === 'object' && Array.isArray(saved.steps) && Array.isArray(saved.photos)) {
         state = Object.assign(createEmptyState(), saved);
         state.photos = sortPhotosChronologically(state.photos);
+        renumberSteps(state.steps);
         renderAll();
         if (state.steps.length > 0 || state.photos.length > 0 || state.docTitle) {
           els.saveStatus.textContent = '已載入本機草稿';
