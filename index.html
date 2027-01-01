@@ -6,9 +6,16 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d1117">
   <title>現場圖文維修 SOP 打包器（100% 離線）</title>
+  <!--
+    區塊錨點索引（局部讀寫省 Token 用）：
+    - ./styles.css : /* === [SEC-NIGHTLY-CSS] === */、/* === [SEC-PRINT-CSS] === */
+    - ./app.js     : // === [SEC-PARSER] ===、// === [SEC-PHOTO-GRID] ===、// === [SEC-EXPORT-HTML] ===、// === [SEC-UI] ===
+    - ./index.html : <!-- === [SEC-UI] === -->
+  -->
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <!-- === [SEC-UI] === -->
   <!-- 頂部固定導覽列 -->
   <header class="topbar">
     <div class="topbar-main">
