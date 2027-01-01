@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>現場圖文維修 SOP 打包器（100% 離線）</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- 頂部固定導覽列 -->
+  <header class="topbar">
+    <div class="topbar-main">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🛠️</span>
+        <div class="brand-text">
+          <h1>現場維修 SOP 打包器</h1>
+          <div class="brand-sub">
+            <span class="offline-pill">🔒 100% 本機離線・零上傳</span>
+            <span id="saveStatus" class="save-status">就緒</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="btnImportJson" class="btn btn-ghost btn-sm" title="匯入先前備份的專案 JSON">📂 匯入</button>
+        <button type="button" id="btnExportJson" class="btn btn-ghost btn-sm" title="匯出專案 JSON 備份">📦 備份</button>
+        <button type="button" id="btnResetAll" class="btn btn-ghost-danger btn-sm" title="清空目前草稿重新開始">🗑️ 清空</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 隱藏檔案選擇器 -->
+  <input type="file" id="jsonImportInput" accept=".json,application/json" hidden>
+  <input type="file" id="stepPhotoAddInput" multiple accept="image/*" hidden>
+
+  <main class="container">
+    <!-- 區塊 1：素材輸入區 -->
+    <section class="panel" id="inputSection" aria-label="素材輸入區">
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <h2>① 素材輸入區</h2>
+          <span id="inputSummaryPill" class="summary-pill">0 段・0 張圖</span>
+        </div>
+        <button type="button" id="btnToggleInput" class="btn btn-ghost btn-sm" aria-expanded="true">▲ 收合</button>
+      </div>
+
+      <div id="inputSectionBody" class="panel-body">
+        <!-- 文件標題 -->
+        <div class="field">
+          <label for="docTitle">文件標題</label>
+          <input
+            type="text"
+            id="docTitle"
+            class="input"
+            placeholder="例如：冰水乾燥鼓風機拆解筆記"
+            autocomplete="off"
+          >
+        </div>
+
+        <!-- 錄音開始時間 & 匯出檔名 -->
+        <div class="field-grid">
+          <div class="field">
+            <div class="label-row">
+              <label for="recStartTime">錄音開始時間（選填）</label>
+              <button type="button" id="btnUseFirstPhotoTime" class="btn-link" title="套用第一張照片的拍攝時間">帶入圖1時間</button>
+            </div>
+            <input
+              type="text"
+              id="recStartTime"
+              class="input"
+              inputmode="numeric"
+              placeholder="HH:MM:SS（例 14:25:00）"
+              autocomplete="off"
+            >
+            <p class="field-hint">有填且段落含時間戳時，自動依拍攝時間軸對齊照片</p>
+          </div>
+
+          <div class="field">
+            <label for="exportFilename">單檔匯出檔名（選填）</label>
+            <input
+              type="text"
+              id="exportFilename"
+              class="input"
+              placeholder="留空則使用文件標題"
+              autocomplete="off"
+            >
+            <p class="field-hint">自動補上 .html 副檔名並過濾非法字元</p>
+          </div>
+        </div>
+
+        <!-- 語音逐字稿輸入區 -->
+        <div class="field">
+          <div class="label-row">
+            <label for="transcriptInput">語音逐字稿</label>
+            <span class="field-badge">支援空行或 00:12 / [01:25] / 00:01:25</span>
+          </div>
+          <textarea
+            id="transcriptInput"
+            class="textarea"
+            rows="6"
+            placeholder="貼上語音逐字稿，例如：&#10;[00:12] 先關閉主電源並確認壓力錶歸零&#10;[01:25] 拆下鼓風機前蓋四顆螺絲，注意圖2的反牙方向&#10;&#10;或直接以空行分隔各步驟段落..."
+          ></textarea>
+          <div class="btn-row">
+            <button type="button" id="btnParseTranscript" class="btn btn-secondary">✂️ 解析逐字稿為步驟卡片</button>
+            <button type="button" id="btnAppendTranscript" class="btn btn-outline">＋ 附加為新步驟</button>
+          </div>
+        </div>
+
+        <!-- 現場照片批次上傳 -->
+        <div class="field photo-upload-box">
+          <div class="label-row">
+            <label for="photoInput">現場照片（一次多選）</label>
+            <span class="field-badge">本機 Canvas 壓縮 1200px / Q78</span>
+          </div>
+          <label for="photoInput" class="upload-trigger" role="button" tabindex="0">
+            <span class="upload-icon" aria-hidden="true">📷</span>
+            <span class="upload-text">
+              <strong>選取多張現場照片</strong>
+              <small>依拍攝時間由舊到新排序並編號（圖1、圖2…）</small>
+            </span>
+          </label>
+          <input type="file" id="photoInput" multiple accept="image/*" hidden>
+
+          <!-- 壓縮進度條 -->
+          <div id="compressProgress" class="progress-wrap" hidden>
+            <div class="progress-label">
+              <span id="compressProgressText">正在壓縮照片...</span>
+              <span id="compressProgressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="compressProgressBar" class="progress-bar" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- 待配對照片池摘要與預覽 -->
+          <div id="poolSummaryBar" class="pool-summary-bar" hidden>
+            <div class="pool-stats">
+              <span class="stat-chip stat-total" id="poolStatTotal">共 0 張</span>
+              <span class="stat-chip stat-used" id="poolStatUsed">✓ 已使用 0</span>
+              <span class="stat-chip stat-unused" id="poolStatUnused">未使用 0</span>
+            </div>
+            <div class="pool-summary-actions">
+              <button type="button" id="btnToggleInlinePool" class="btn btn-ghost btn-xs">展開照片池 ▼</button>
+              <button type="button" id="btnOpenPoolFromInput" class="btn btn-outline btn-xs">全螢幕檢視</button>
+            </div>
+          </div>
+
+          <div id="inlinePoolWrap" class="inline-pool-wrap" hidden>
+            <div class="pool-filter-row" id="inlinePoolFilters">
+              <button type="button" class="filter-pill active" data-filter="all">全部</button>
+              <button type="button" class="filter-pill" data-filter="unused">未使用</button>
+              <button type="button" class="filter-pill" data-filter="used">已使用 ✓</button>
+            </div>
+            <div id="inlinePoolGrid" class="pool-grid"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 配對結果提示條 -->
+    <div id="matchBanner" class="match-banner" hidden role="status" aria-live="polite"></div>
+
+    <!-- 區塊 2：步驟卡片編輯區 -->
+    <section class="steps-section" id="stepsSection" aria-label="步驟卡片編輯區">
+      <div class="section-toolbar">
+        <div class="section-title-group">
+          <h2>② 步驟排版與圖文校對</h2>
+          <div class="meta-pills">
+            <span id="stepsCountPill" class="meta-pill">0 個步驟</span>
+            <span id="estSizePill" class="meta-pill">預估 0 KB</span>
+          </div>
+        </div>
+        <div class="section-toolbar-actions">
+          <button type="button" id="btnUndo" class="btn btn-outline btn-sm" disabled title="復原上一步編輯">↩ 復原</button>
+          <button type="button" id="btnOpenPoolTop" class="btn btn-outline btn-sm">🖼️ 照片池 <span id="poolBadgeUnused" class="count-badge">0</span></button>
+          <button type="button" id="btnAddStepTop" class="btn btn-secondary btn-sm">＋ 空白步驟</button>
+        </div>
+      </div>
+
+      <!-- 空白引導 -->
+      <div id="emptyStepsState" class="empty-state">
+        <div class="empty-icon" aria-hidden="true">📋</div>
+        <h3>尚未建立步驟卡片</h3>
+        <p>請先於上方貼上語音逐字稿並點選「解析逐字稿為步驟卡片」，或直接點擊下方按鈕手動新增步驟。</p>
+        <ol class="quick-guide">
+          <li><strong>步驟 1</strong>：貼上逐字稿自動切段，並多選上傳現場照片。</li>
+          <li><strong>步驟 2</strong>：點擊下方「⚡ 自動配對圖文」進行時間軸或編號配對。</li>
+          <li><strong>步驟 3</strong>：於卡片內微調段落、插入照片、填寫紅字防呆註記後一鍵匯出。</li>
+        </ol>
+        <button type="button" id="btnAddStepEmpty" class="btn btn-primary">＋ 新增第一個空白步驟</button>
+      </div>
+
+      <!-- 步驟卡片清單 -->
+      <div id="stepsList" class="steps-list"></div>
+
+      <!-- 列表底部新增按鈕 -->
+      <div id="stepsBottomAdd" class="steps-bottom-add" hidden>
+        <button type="button" id="btnAddStepBottom" class="btn btn-outline btn-block">＋ 在最後新增空白步驟</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 手機底部固定主操作列 -->
+  <footer class="bottom-bar" aria-label="主要操作列">
+    <button type="button" id="btnAutoMatch" class="btn btn-accent bottom-btn">
+      <span class="btn-icon" aria-hidden="true">⚡</span>
+      <span>自動配對圖文</span>
+    </button>
+    <button type="button" id="btnExportHtml" class="btn btn-primary bottom-btn">
+      <span class="btn-icon" aria-hidden="true">💾</span>
+      <span>匯出離線教學檔</span>
+    </button>
+  </footer>
+
+  <!-- 照片池縮圖抽屜（Bottom Sheet） -->
+  <div id="poolDrawer" class="sheet-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="poolDrawerTitle">
+    <div class="sheet-panel">
+      <div class="sheet-header">
+        <div>
+          <h3 id="poolDrawerTitle">照片池</h3>
+          <p id="poolDrawerSubtitle" class="sheet-subtitle"></p>
+        </div>
+        <button type="button" id="btnClosePoolDrawer" class="btn-icon-close" aria-label="關閉照片池">✕</button>
+      </div>
+
+      <div class="sheet-controls">
+        <div class="pool-filter-row" id="drawerPoolFilters">
+          <button type="button" class="filter-pill active" data-filter="all">全部</button>
+          <button type="button" class="filter-pill" data-filter="unused">未使用</button>
+          <button type="button" class="filter-pill" data-filter="used">已使用 ✓</button>
+        </div>
+        <button type="button" id="btnDrawerAddPhoto" class="btn btn-secondary btn-sm">📷 從手機補選新照片</button>
+      </div>
+
+      <div id="drawerPoolBody" class="sheet-body">
+        <div id="drawerPoolGrid" class="pool-grid pool-grid-drawer"></div>
+        <div id="drawerPoolEmpty" class="pool-empty" hidden>
+          目前此分類沒有照片，可點右上角「從手機補選新照片」。
+        </div>
+      </div>
+
+      <div id="drawerPoolFooter" class="sheet-footer">
+        <button type="button" id="btnCancelPoolDrawer" class="btn btn-outline">取消</button>
+        <button type="button" id="btnConfirmPoolInsert" class="btn btn-primary" disabled>✓ 插入已選照片 (0)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 拆分段落選擇視窗（當手機未點選游標位置時顯示） -->
+  <div id="splitModal" class="sheet-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="splitModalTitle">
+    <div class="sheet-panel sheet-panel-sm">
+      <div class="sheet-header">
+        <div>
+          <h3 id="splitModalTitle">✂ 選擇段落拆分位置</h3>
+          <p class="sheet-subtitle">點選要「拆到下一段」的起始行或句子（或在文字框先點好游標再按拆分）</p>
+        </div>
+        <button type="button" id="btnCloseSplitModal" class="btn-icon-close" aria-label="關閉拆分視窗">✕</button>
+      </div>
+      <div id="splitChunksList" class="sheet-body split-chunks-list"></div>
+      <div class="sheet-footer">
+        <button type="button" id="btnCancelSplitModal" class="btn btn-outline btn-block">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 圖片放大檢視（Lightbox） -->
+  <div id="lightboxModal" class="lightbox-backdrop" hidden role="dialog" aria-modal="true" aria-label="圖片放大檢視">
+    <div class="lightbox-top">
+      <div id="lightboxMeta" class="lightbox-meta"></div>
+      <button type="button" id="btnCloseLightbox" class="btn-icon-close btn-icon-close-dark" aria-label="關閉檢視">✕</button>
+    </div>
+    <div class="lightbox-stage">
+      <img id="lightboxImg" src="" alt="現場照片放大檢視">
+    </div>
+    <div id="lightboxNote" class="lightbox-note" hidden></div>
+  </div>
+
+  <!-- 浮動訊息提示 -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
