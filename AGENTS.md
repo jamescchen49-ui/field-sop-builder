@@ -15,6 +15,7 @@
 3. **Git 同步與安全規範**
    - 修改與推送前必先執行 `git fetch origin && git pull`。
    - **嚴禁使用 `git push --force`**（或任何 `--force` 強制覆寫歷史之操作）。
+   - **Issue 派工與分支流程**：若使用者指定依 Issue 編號開發（例如「讀 Issue #N」），必開新分支 `fix/issue-N` 或 `feat/issue-N` 提交並發起 Pull Request，待 CI（`.github/workflows/ci.yml`）綠燈後由使用者審核合併；若未指定分支則維持直推 `main`。
 
 ---
 
@@ -39,7 +40,10 @@
 
 ---
 
-## 三、專屬保護清單（一頁一步驟 A4 滿版列印規則）
+## 三、專案專屬保護清單（一頁一步驟 A4 滿版列印與核心紅線）
+
+- **【預設驗證指令】**：`node scripts/check.mjs`
+- **【嚴禁刪除或破壞】**：`index.html` 原始錄音選配內嵌、GitHub Dark 深色模式、`@media print` 白底黑字與 `281mm` 一頁一步驟滿版列印、純離線零上傳架構。
 
 1. **一頁一步驟 A4 滿版防溢出**
    - 列印頁面規則鎖定為 `@page { size: A4 portrait; margin: 6mm; }`。

@@ -395,8 +395,6 @@ const FORBIDDEN_MEDIA_EXTS = new Set([
   '.m4a', '.mp3', '.wav', '.aac', '.ogg', '.flac',
   '.mp4', '.mov', '.pdf', '.zip', '.rar', '.7z'
 ]);
-const ALLOWED_ICON_NAME_RE = /^(?:favicon|icon|apple-touch-icon)(?:-[\w.-]+)?\.png$/i;
-const MAX_ICON_BYTES = 64 * 1024; // 64 KB
 const MAX_BINARY_BYTES = 512 * 1024; // 512 KB
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
 
@@ -419,10 +417,7 @@ function walkRepo(dir) {
     const stat = fs.statSync(fullPath);
 
     if (FORBIDDEN_MEDIA_EXTS.has(ext)) {
-      const isSmallIcon = ALLOWED_ICON_NAME_RE.test(entry.name) && stat.size <= MAX_ICON_BYTES;
-      if (!isSmallIcon) {
-        repoFileViolations.push(`${relPath}（禁用媒體／二進位副檔名 ${ext}，${stat.size} bytes）`);
-      }
+      repoFileViolations.push(`${relPath}（禁用媒體／二進位副檔名 ${ext}，${stat.size} bytes）`);
       continue;
     }
 

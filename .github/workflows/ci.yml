@@ -1,0 +1,25 @@
+name: CI 自動門禁檢查
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  offline-guard:
+    name: 離線規格與語法自檢
+    runs-on: ubuntu-latest
+    steps:
+      - name: 檢出程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 執行離線自檢腳本
+        run: node scripts/check.mjs
